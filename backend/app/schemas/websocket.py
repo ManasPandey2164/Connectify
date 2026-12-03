@@ -37,10 +37,38 @@ class CallEndedSignal(BaseSignalMessage):
     userId: Optional[str] = None
 
 
+# Chat Real-Time Signals
+class ChatMessageSignal(BaseModel):
+    type: Literal["chat.message"] = "chat.message"
+    conversation_id: str
+    content: str
+
+
+class ChatReadSignal(BaseModel):
+    type: Literal["chat.read"] = "chat.read"
+    conversation_id: str
+
+
+class ChatTypingSignal(BaseModel):
+    type: Literal["chat.typing"] = "chat.typing"
+    conversation_id: str
+    recipient_id: str
+
+
+class ChatStopTypingSignal(BaseModel):
+    type: Literal["chat.stop_typing"] = "chat.stop_typing"
+    conversation_id: str
+    recipient_id: str
+
+
 SignalMessage = Union[
     OfferSignal,
     AnswerSignal,
     IceCandidateSignal,
     CallRejectedSignal,
     CallEndedSignal,
+    ChatMessageSignal,
+    ChatReadSignal,
+    ChatTypingSignal,
+    ChatStopTypingSignal,
 ]

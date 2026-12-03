@@ -1,6 +1,9 @@
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+
+PROCESS_START_TIME = datetime.now(timezone.utc)
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, FileResponse
@@ -11,6 +14,8 @@ from app.core.exceptions import AppError
 from app.api.v1.auth import router as auth_v1_router
 from app.api.v1.users import router as users_v1_router
 from app.api.v1.connections import router as connections_v1_router
+from app.api.v1.admin import router as admin_v1_router
+from app.api.v1.chat import router as chat_v1_router
 from app.api.legacy import router as legacy_router
 from app.websocket.signaling import router as ws_router
 
@@ -72,6 +77,8 @@ async def health_check():
 app.include_router(auth_v1_router, prefix="/api/v1")
 app.include_router(users_v1_router, prefix="/api/v1")
 app.include_router(connections_v1_router, prefix="/api/v1")
+app.include_router(admin_v1_router, prefix="/api/v1")
+app.include_router(chat_v1_router, prefix="/api/v1")
 app.include_router(legacy_router, prefix="/api")
 
 # WebSocket Router

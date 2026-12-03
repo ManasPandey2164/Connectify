@@ -1,5 +1,6 @@
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 import bcrypt
 from app.core.security import hash_password, verify_password, needs_rehash
 from app.models.user import User
@@ -81,9 +82,100 @@ async def test_logout(client: AsyncClient):
         "/api/login",
         json={"email": "bob@example.com", "password": "password123"},
     )
-    assert "token" in res_login.cookies
+    token = res_login.json()["token"]
 
-    # Logout
-    res_logout = await client.post("/api/logout")
+    # Authenticated endpoint succeeds before logout
+    res_me = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
+    assert res_me.status_code == 200
+
+    # Logout with Authorization header or cookie
+    res_logout = await client.post("/api/logout", headers={"Authorization": f"Bearer {token}"})
     assert res_logout.status_code == 200
     assert "Logout successful" in res_logout.json()["message"]
+
+    # Request after logout with revoked token is rejected with 401
+    res_me_revoked = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
+    assert res_me_revoked.status_code == 401
+    assert "revoked" in res_me_revoked.json()["message"].lower() or "unauthorized" in res_me_revoked.json()["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_deactivated_user_cannot_access_endpoints(client: AsyncClient, db_session: AsyncSession):
+    # Register & Login Dan
+    await client.post(
+        "/api/register",
+        json={"name": "Dan", "email": "dan@example.com", "password": "password123"},
+    )
+    res_login = await client.post(
+        "/api/login",
+        json={"email": "dan@example.com", "password": "password123"},
+    )
+    dan_token = res_login.json()["token"]
+
+    # Dan can access endpoints when active
+    res_ok = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {dan_token}"})
+    assert res_ok.status_code == 200
+
+    # Deactivate Dan in database
+    from sqlalchemy import select
+    res_user = await db_session.execute(select(User).where(User.email == "dan@example.com"))
+    dan = res_user.scalar_one()
+    dan.is_active = False
+    await db_session.commit()
+
+    # Authenticated requests now rejected with 401
+    res_blocked = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {dan_token}"})
+    assert res_blocked.status_code == 401
+    assert "inactive" in res_blocked.json()["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_reuse_rejected(client: AsyncClient, db_session: AsyncSession):
+    from sqlalchemy import select
+    from app.models.session import RefreshSession
+
+    # Register & Login
+    await client.post(
+        "/api/register",
+        json={"name": "Eva", "email": "eva@example.com", "password": "password123"},
+    )
+    res_login = await client.post(
+        "/api/login",
+        json={"email": "eva@example.com", "password": "password123"},
+    )
+    eva_token = res_login.json()["token"]
+
+    # Look up session token in DB
+    from app.core.security import decode_token_unverified
+    payload = decode_token_unverified(eva_token)
+    sid = payload["sid"]
+
+    # Refresh token using sid
+    res_ref = await client.post("/api/v1/auth/refresh", json={"refresh_token": sid})
+    assert res_ref.status_code == 200
+    new_token = res_ref.json()["access_token"]
+    assert new_token != eva_token
+
+    # Attempting to reuse the revoked old refresh token fails with 401
+    res_reuse = await client.post("/api/v1/auth/refresh", json={"refresh_token": sid})
+    assert res_reuse.status_code == 401
+    assert "revoked" in res_reuse.json()["message"].lower()
+
+    # The new token works
+    res_new_me = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {new_token}"})
+    assert res_new_me.status_code == 200
+
+
+
+@pytest.mark.asyncio
+async def test_access_token_without_database_session_is_rejected(client: AsyncClient):
+    from app.core.security import create_access_token
+
+    await client.post(
+        "/api/register",
+        json={"name": "Sessionless", "email": "sessionless@example.com", "password": "password123"},
+    )
+    token = create_access_token(subject="sessionless-user", extra_claims={"name": "Sessionless"})
+    response = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+    assert "session" in response.json()["message"].lower()

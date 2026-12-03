@@ -73,6 +73,11 @@ async def test_connection_and_request_lifecycle(client: AsyncClient):
     res_contacts_b = await client.get("/api/getcontacts", cookies={"token": token_b})
     assert res_contacts_b.status_code == 200
     assert any(c["userId"] == alice_id for c in res_contacts_b.json()["contacts"])
+    # The public contact contract is intentionally flat: `userId` is the
+    # contact user's ID, while `id` is the relationship row ID.
+    bob_contact = next(c for c in res_contacts_b.json()["contacts"] if c["userId"] == alice_id)
+    assert bob_contact["name"] == "Alice"
+    assert "contact" not in bob_contact
 
     res_contacts_a = await client.get("/api/getcontacts", cookies={"token": token_a})
     assert res_contacts_a.status_code == 200

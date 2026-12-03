@@ -3,6 +3,7 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useRecoilState } from 'recoil';
 import { logined, authChecked, user } from '../../recoil/atom';
 import api from '../../lib/api';
+import SocketManager from './SocketManager';
 
 export default function Auth() {
     const [isLogined, setIsLogined] = useRecoilState(logined);
@@ -54,5 +55,10 @@ export default function Auth() {
         return <Navigate to="/" replace />;
     }
 
-    return <Outlet />;
+    return (
+        <>
+            <SocketManager />
+            <Outlet />
+        </>
+    );
 }

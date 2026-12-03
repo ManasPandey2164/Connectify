@@ -11,6 +11,7 @@ class UserBase(BaseModel):
 class UserRead(UserBase):
     id: str
     is_active: bool = True
+    role: str = "USER"
     created_at: Optional[datetime] = None
 
     @computed_field

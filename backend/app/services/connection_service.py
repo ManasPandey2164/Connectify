@@ -22,7 +22,7 @@ class ConnectionService:
                 email=c.contact.email,
             )
             for c in contacts
-            if c.contact is not None
+            if c.contact is not None and c.contact.is_active
         ]
 
     async def get_incoming_requests(self, user_id: str) -> List[RequestItem]:
@@ -54,8 +54,8 @@ class ConnectionService:
             raise ValidationError("Cannot send connection request to yourself")
 
         receiver = await self.user_repo.get_by_id(contact_id)
-        if not receiver:
-            raise NotFoundError("User not found")
+        if not receiver or not receiver.is_active:
+            raise NotFoundError("Active user not found")
 
         # Check if already contacts
         if await self.conn_repo.is_contact(user_id, contact_id):
@@ -81,6 +81,9 @@ class ConnectionService:
         req = await self.conn_repo.get_pending_request(sender_id=contact_id, receiver_id=user_id)
         if not req:
             raise NotFoundError("Contact not found")
+        sender = await self.user_repo.get_by_id(contact_id)
+        if not sender or not sender.is_active:
+            raise NotFoundError("Active contact user not found")
 
         await self.conn_repo.add_contact_pair(user_id, contact_id)
         await self.conn_repo.delete_pending_request(sender_id=contact_id, receiver_id=user_id)
@@ -100,8 +103,8 @@ class ConnectionService:
 
     async def add_user(self, user_id: str, email: str) -> str:
         target_user = await self.user_repo.get_by_email(email)
-        if not target_user:
-            raise NotFoundError("User not found")
+        if not target_user or not target_user.is_active:
+            raise NotFoundError("Active user not found")
 
         if target_user.id == user_id:
             raise ValidationError("Cannot add yourself")

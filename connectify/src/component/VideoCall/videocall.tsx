@@ -44,15 +44,36 @@ const Videocall: React.FC = () => {
 
   const intervalRef = useRef<number | null>(null);
   const location = useLocation();
-  const dataa = location.state;
+  const navigate = useNavigate();
+  const dataa = location.state as any;
   const websocket = useRecoilValue(websocketstate);
   const User = useRecoilValue(user);
-  const icecandidatebuffer = useRef<any[]>(dataa.type === "call" ? [] : dataa.icecandidate);
+  const icecandidatebuffer = useRef<any[]>(Array.isArray(dataa?.icecandidate) ? dataa.icecandidate : []);
+  const tracksAddedRef = useRef(false);
+  const callStartedRef = useRef(false);
 
   const [state,setState] = useState(0);
 
   const toast = useToast();
-  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!dataa || !["call", "offer"].includes(dataa.type)) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [dataa, navigate]);
+
+  async function flushIceCandidates(connection: RTCPeerConnection) {
+    if (!connection.remoteDescription) return;
+    const queued = [...icecandidatebuffer.current];
+    icecandidatebuffer.current = [];
+    for (const candidate of queued) {
+      try {
+        await connection.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (error) {
+        console.warn("Could not apply queued ICE candidate:", error);
+      }
+    }
+  }
 
   async function connection() {
 
@@ -85,18 +106,27 @@ const Videocall: React.FC = () => {
   }
 
   useEffect(() => {
-    if(peerConnection && mediaStream){
-      mediaStream.getTracks().forEach(track => {
-        peerConnection.addTrack(track, mediaStream);
-      });
-      connection();
+    if (!peerConnection || !mediaStream || !websocket || callStartedRef.current) return;
+
+    if (!tracksAddedRef.current) {
+      mediaStream.getTracks().forEach((track) => peerConnection.addTrack(track, mediaStream));
+      tracksAddedRef.current = true;
     }
-  }, [peerConnection]);
+
+    callStartedRef.current = true;
+    connection().catch((error) => {
+      console.error("Could not initialize call:", error);
+      toast({ title: "Could not start call", description: "Check your network and camera/microphone permissions, then try again.", status: "error", duration: 4000, isClosable: true });
+      peerConnection.close();
+      navigate("/dashboard");
+    });
+  }, [peerConnection, mediaStream, websocket]);
   
   async function acceptCall(data: any,peerConnection1:RTCPeerConnection | null) {
 
       if(peerConnection1){
         await peerConnection1.setRemoteDescription(data.offer);
+        await flushIceCandidates(peerConnection1);
         const answer = await peerConnection1.createAnswer();
         await peerConnection1.setLocalDescription(answer);
         websocket?.send(JSON.stringify({ type: "answer", answer: answer, userId: data.userId }));
@@ -106,8 +136,9 @@ const Videocall: React.FC = () => {
 
   async function answerCall(data:any,peerConnection:RTCPeerConnection | null){ 
 
-    if( peerConnection ){
+    if (peerConnection) {
       await peerConnection.setRemoteDescription(data.answer);
+      await flushIceCandidates(peerConnection);
     }
   }
 
@@ -124,13 +155,15 @@ const Videocall: React.FC = () => {
         }))
         
       } catch (error) {
+        console.error("Camera/microphone permission failed:", error);
         toast({
-          title: 'Error',
-          description: 'Failed to access camera',
+          title: 'Camera or microphone unavailable',
+          description: 'Allow camera and microphone access, then start the call again.',
           status: 'error',
           duration: 5000,
           isClosable: true,
         });
+        navigate("/dashboard");
       }
     };
 
@@ -148,14 +181,16 @@ const Videocall: React.FC = () => {
   },[mediaStream]);
 
   useEffect(() => {
-    if (websocket) {
-      websocket.onmessage = async (event) => {
+    if (!websocket) return;
+
+    const handleMessage = async (event: MessageEvent) => {
+      try {
         const data = JSON.parse(event.data);
 
         // Handle incoming answer
         if (data.type === "answer") {
           intervalRef.current && clearInterval(intervalRef.current);
-          await answerCall(data,peerConnection);
+          await answerCall(data, peerConnection);
           setState(1);
         }
 
@@ -178,26 +213,40 @@ const Videocall: React.FC = () => {
           });
         }
 
-        if(data.type === "call-ended"){
+        if (data.type === "call-ended") {
           peerConnection?.close();
           setperrConnection(null);
           toast({
             title: 'Call ended',
-            description: 'The calll has ended',
+            description: 'The call has ended',
             status: 'success',
             duration: 5000,
             isClosable: true,
           });
           navigate(-1);
         }
-      };
-    }
-  }, [websocket,peerConnection]);
+      } catch (e) {
+        // Not a JSON message for this handler
+      }
+    };
 
-  async function addIceCandidate(candidate: any){
-    if(peerConnection){
-      await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-    }else{
+    websocket.addEventListener("message", handleMessage);
+    return () => {
+      websocket.removeEventListener("message", handleMessage);
+    };
+  }, [websocket, peerConnection, toast, navigate]);
+
+  async function addIceCandidate(candidate: any) {
+    if (!candidate) return;
+    if (peerConnection?.remoteDescription) {
+      try {
+        await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (error) {
+        console.warn("Could not apply ICE candidate; it will be queued:", error);
+        icecandidatebuffer.current.push(candidate);
+      }
+    } else {
+      // Candidates may arrive before the offer/answer remote description.
       icecandidatebuffer.current.push(candidate);
     }
   }
@@ -210,11 +259,16 @@ const Videocall: React.FC = () => {
         }
       };
       peerConnection.oniceconnectionstatechange = iceconnectionstate;
-      icecandidatebuffer.current.forEach(async (candidate) => {
-        await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-      })
+      // Queued candidates are flushed only after setRemoteDescription succeeds.
     }
 
+  }, [peerConnection, websocket, dataa]);
+
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) clearTimeout(intervalRef.current);
+      peerConnection?.close();
+    };
   }, [peerConnection]);
 
   const endcallfunction = ()=>{
@@ -233,9 +287,11 @@ const Videocall: React.FC = () => {
     }
   }
 
+  if (!dataa || !["call", "offer"].includes(dataa.type)) return null;
+
   return (
     <div>
-      {state === 0 && <Calling name={dataa.name || "e"} mediaStream={mediaStream}/>}
+      {state === 0 && <Calling name={dataa.name || "Contact"} mediaStream={mediaStream}/>}
       {state === 1 && <LiveCall peerConnectionRef={peerConnection} mediaStream={mediaStream} endcallfunction={endcallfunction}/>}
     </div>
   )

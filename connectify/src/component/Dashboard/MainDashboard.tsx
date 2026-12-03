@@ -2,76 +2,27 @@ import { IconUserSearch, IconArrowRight, IconX, IconVideo, IconPhoneOff } from '
 import { Input, Button } from "@nextui-org/react";
 import { useToast } from '@chakra-ui/react';
 import { useEffect, useRef, useState } from 'react';
-import { websocketstate, wsURL, user } from "../../recoil/atom";
-import { useRecoilState, useRecoilValue } from 'recoil';
-import { useNavigate, Route, Routes } from 'react-router-dom';
+import { websocketstate, user } from "../../recoil/atom";
+import { useRecoilValue } from 'recoil';
+import { useNavigate, Route, Routes, useLocation } from 'react-router-dom';
 import sampleimage from "../../assets/sample.png";
 import Request from "../Request/Request";
+import Chat from "../Chat/Chat";
+import Profile from "../Profile/Profile";
 import api from "../../lib/api";
 
 export default function MainDashboard() {
-    const timeout = useRef<any>(null);
-    const wsurl = useRecoilValue(wsURL);
-    const [webs, setWebSocket] = useRecoilState(websocketstate);
-    const toast = useToast();
+    const webs = useRecoilValue(websocketstate);
     const [incoming, setIncoming] = useState<any>(null);
 
-    useEffect(() => {
-        let ws: WebSocket | null = null;
-        let isCancelled = false;
-
-        const connect = () => {
-            if (isCancelled) return;
-            try {
-                ws = new WebSocket(`${wsurl}`);
-
-                ws.onopen = () => {
-                    if (isCancelled) return;
-                    setWebSocket(ws);
-                    clearTimeout(timeout.current);
-                    toast({
-                        title: 'Connected',
-                        description: "Connected to signaling server",
-                        status: 'success',
-                        duration: 2000,
-                        isClosable: true,
-                    });
-                };
-
-                ws.onclose = () => {
-                    if (isCancelled) return;
-                    setWebSocket(null);
-                    clearTimeout(timeout.current);
-                    // Schedule reconnection
-                    timeout.current = setTimeout(() => {
-                        connect();
-                    }, 3000);
-                };
-
-                ws.onerror = (error) => {
-                    console.error("WebSocket error:", error);
-                    // ws.onclose will fire after onerror
-                };
-            } catch (err) {
-                console.error("Failed to initialize WebSocket:", err);
-                timeout.current = setTimeout(connect, 3000);
-            }
-        };
-
-        if (webs === null) {
-            connect();
-        }
-
-        return () => {
-            isCancelled = true;
-            clearTimeout(timeout.current);
-        };
-    }, [webs, wsurl, setWebSocket, toast]);
-
+    const location = useLocation();
+    const isChatRoute = location.pathname.startsWith('/dashboard/chat');
+    const isProfileRoute = location.pathname === '/dashboard/profile';
     const icecandidatebuffer = useRef<any[]>([]);
+
     useEffect(() => {
         if (webs) {
-            webs.onmessage = async (event) => {
+            const handler = async (event: MessageEvent) => {
                 try {
                     const data = JSON.parse(event.data);
                     // Handle incoming offer
@@ -88,21 +39,41 @@ export default function MainDashboard() {
                     console.error("Failed to parse WebSocket message:", e);
                 }
             };
+
+            webs.addEventListener("message", handler);
+            return () => {
+                webs.removeEventListener("message", handler);
+            };
         }
     }, [webs]);
 
     return (
-        <>
-            <Routes>
-                <Route path='/' element={<Contactboard />} />
-                <Route path='/request' element={<Request />} />
-            </Routes>
+        <div className="w-full h-full flex flex-col sm:flex-row relative">
+            {incoming && (
+                <Incomingbox data={incoming} setIncoming={setIncoming} webs={webs} icecandidate={icecandidatebuffer} />
+            )}
 
-            <div className="w-full">
-                {incoming && <Incomingbox data={incoming} setIncoming={setIncoming} webs={webs} icecandidate={icecandidatebuffer} />}
-                {incoming === null && <Rightbox />}
-            </div>
-        </>
+            {isChatRoute || isProfileRoute ? (
+                <div className="w-full h-full">
+                    <Routes>
+                        <Route path='chat' element={<Chat />} />
+                        <Route path='chat/:conversationId' element={<Chat />} />
+                        <Route path='profile' element={<Profile />} />
+                    </Routes>
+                </div>
+            ) : (
+                <>
+                    <Routes>
+                        <Route index element={<Contactboard />} />
+                        <Route path='request' element={<Request />} />
+                    </Routes>
+
+                    <div className="w-full">
+                        {incoming === null && <Rightbox />}
+                    </div>
+                </>
+            )}
+        </div>
     );
 }
 
@@ -252,7 +223,6 @@ function Rightbox() {
 
 function Incomingbox({ data, setIncoming, webs, icecandidate }: { data: any; setIncoming: React.Dispatch<any>; webs: WebSocket | null; icecandidate: any }) {
     const navigate = useNavigate();
-    const icecandidatebuffer = icecandidate.current;
     const toast = useToast();
 
     useEffect(() => {
@@ -275,7 +245,7 @@ function Incomingbox({ data, setIncoming, webs, icecandidate }: { data: any; set
                     <Button
                         onClick={() => {
                             setIncoming(null);
-                            navigate('/meeting', { state: { ...data, icecandidate: icecandidatebuffer } });
+                            navigate('/meeting', { state: { ...data, icecandidate: [...icecandidate.current] } });
                         }}
                         className='bg-green-500 hover:bg-green-600 rounded-full h-16 w-16 min-w-0 p-0 shadow-lg'
                     >

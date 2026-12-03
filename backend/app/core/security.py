@@ -96,3 +96,17 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
         return payload
     except (jwt.PyJWTError, Exception):
         return None
+
+
+def decode_token_unverified(token: str) -> Optional[Dict[str, Any]]:
+    """Decode a signed JWT token without checking expiration (e.g. for session revocation)."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"verify_exp": False},
+        )
+        return payload
+    except (jwt.PyJWTError, Exception):
+        return None

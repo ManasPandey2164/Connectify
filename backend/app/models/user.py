@@ -1,4 +1,5 @@
 import uuid
+from enum import Enum
 from typing import List, TYPE_CHECKING
 from sqlalchemy import Boolean, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -7,6 +8,11 @@ from app.db.base import Base, TimestampMixin
 if TYPE_CHECKING:
     from app.models.connection import ConnectionRequest, UserContact
     from app.models.session import RefreshSession
+
+
+class UserRole(str, Enum):
+    USER = "USER"
+    ADMIN = "ADMIN"
 
 
 class User(Base, TimestampMixin):
@@ -35,6 +41,13 @@ class User(Base, TimestampMixin):
         Boolean,
         default=True,
         nullable=False,
+    )
+    role: Mapped[str] = mapped_column(
+        String(20),
+        default=UserRole.USER.value,
+        server_default=UserRole.USER.value,
+        nullable=False,
+        index=True,
     )
 
     # Relationships

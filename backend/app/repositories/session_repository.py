@@ -22,6 +22,14 @@ class SessionRepository:
         await self.db.flush()
         return session
 
+    async def get_session(self, session_token: str) -> Optional[RefreshSession]:
+        result = await self.db.execute(
+            select(RefreshSession).where(
+                RefreshSession.session_token == session_token
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def get_valid_session(self, session_token: str) -> Optional[RefreshSession]:
         now = datetime.now(timezone.utc)
         result = await self.db.execute(
